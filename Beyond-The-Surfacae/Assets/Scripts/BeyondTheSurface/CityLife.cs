@@ -22,6 +22,7 @@ namespace BeyondTheSurface
             public float speed, dir, laneX, phase, sideOffset, z;
             public float minZ, maxZ;
             public float waited;
+            public float hold, heldX, latSmooth;
         }
 
         class Car
@@ -194,6 +195,7 @@ namespace BeyondTheSurface
 
         void UpdateWalkers(float dt)
         {
+            dt = Mathf.Min(dt, 0.05f); // a hitch frame must not teleport anyone
             Vector3 head = cam != null ? cam.transform.position : new Vector3(999, 0, 999);
             var traffic = TrafficSystem.Instance;
             var statics = CityAtmosphere.SidewalkObstacles;
@@ -230,9 +232,19 @@ namespace BeyondTheSurface
                     if (Mathf.Abs((o.laneX + o.sideOffset) - curX) > 0.7f) continue;
                     if (urgent < 98f) continue; // already dodging something solid
                     float rightSign = w.dir > 0 ? 1f : -1f;
-                    targetX = Mathf.Clamp(curX + rightSign * 0.5f, side < 0 ? -BandOut : BandIn, side < 0 ? -BandIn : BandOut);
+                    targetX = Mathf.Clamp(w.laneX + rightSign * 0.5f, side < 0 ? -BandOut : BandIn, side < 0 ? -BandIn : BandOut);
                 }
 
+                // commit to a side for a moment so the walker never flip-flops between two detours (twitching)
+                bool dodging = Mathf.Abs(targetX - w.laneX) > 0.05f;
+                if (dodging)
+                {
+                    bool sameSide = Mathf.Sign(targetX - w.laneX) == Mathf.Sign(w.heldX - w.laneX);
+                    if (w.hold <= 0f || sameSide) w.heldX = targetX;
+                    w.hold = 0.7f;
+                    targetX = w.heldX;
+                }
+                else if (w.hold > 0f) { w.hold -= dt; targetX = w.heldX; }
                 if (Mathf.Abs(targetX - curX) > 0.35f) speedK = Mathf.Min(speedK, 0.65f);
                 // the crash: people nearby stop and stare for a few seconds
                 bool staring = false;
@@ -251,7 +263,7 @@ namespace BeyondTheSurface
                 if (w.z > w.maxZ) w.z = w.minZ; else if (w.z < w.minZ) w.z = w.maxZ;
 
                 float prevOff = w.sideOffset;
-                w.sideOffset = Mathf.MoveTowards(w.sideOffset, targetX - w.laneX, dt * 1.7f);
+                w.sideOffset = Mathf.MoveTowards(w.sideOffset, targetX - w.laneX, Mathf.Min(dt, 0.05f) * 1.7f);
                 float x = w.laneX + w.sideOffset;
                 x = side < 0 ? Mathf.Clamp(x, -BandOut, -BandIn) : Mathf.Clamp(x, BandIn, BandOut);
                 float y = InJunction(w.z) ? 0f : 0.15f;
@@ -261,7 +273,9 @@ namespace BeyondTheSurface
                 float bob = Mathf.Abs(Mathf.Sin(w.phase)) * 0.035f;
                 w.root.position = new Vector3(x, y + bob, w.z);
                 float latV = (w.sideOffset - prevOff) / Mathf.Max(dt, 1e-4f);
-                Vector3 look = new Vector3(latV * 0.6f, 0, w.dir * Mathf.Max(0.3f, w.speed * speedK));
+                w.latSmooth = Mathf.Lerp(w.latSmooth, latV, Mathf.Clamp01(dt * 4f));
+                latV = w.latSmooth;
+                Vector3 look = new Vector3(latV * 0.5f, 0, w.dir * Mathf.Max(0.5f, w.speed * Mathf.Max(speedK, 0.4f)));
                 if (staring)
                 {
                     Vector3 toCrash = traffic.CrashPoint - w.root.position; toCrash.y = 0f;

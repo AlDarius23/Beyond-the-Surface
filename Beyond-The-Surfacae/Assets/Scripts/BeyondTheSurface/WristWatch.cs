@@ -81,8 +81,35 @@ namespace BeyondTheSurface
             label.text = string.Format("{0:00}:{1:00}", s / 60, s % 60);
         }
 
+        Transform host;
+        // the watch lives on the left controller; if that controller is not active (off / not tracked),
+        // move it to the right controller, or to the bottom-left of the view as a last resort
+        void KeepWatchVisible()
+        {
+            if (watch == null) return;
+            Transform want = leftCtrl != null && leftCtrl.gameObject.activeInHierarchy ? leftCtrl
+                           : rightCtrl != null && rightCtrl.gameObject.activeInHierarchy ? rightCtrl
+                           : (cam != null ? cam.transform : null);
+            if (want == null || want == host) return;
+            if (host == null && want == leftCtrl) { host = want; return; } // already placed in Start
+            host = want;
+            watch.SetParent(host, false);
+            if (host == cam.transform)
+            {
+                watch.localPosition = new Vector3(-0.16f, -0.2f, 0.42f);
+                watch.localRotation = Quaternion.Euler(-70f, 0f, 0f);
+            }
+            else
+            {
+                watch.localPosition = localPosition;
+                watch.localRotation = Quaternion.Euler(localEuler);
+            }
+            haptics = host.GetComponent<HapticImpulsePlayer>();
+        }
+
         void Update()
         {
+            KeepWatchVisible();
             TrackFrustration();
             if (!Running) return;
 
@@ -91,7 +118,7 @@ namespace BeyondTheSurface
             if (whole != lastWholeSecond)
             {
                 lastWholeSecond = whole;
-                if (audioSrc != null) audioSrc.PlayOneShot(ProceduralAudio.Tick(), 0.7f);
+                if (audioSrc != null && audioSrc.isActiveAndEnabled) audioSrc.PlayOneShot(ProceduralAudio.Tick(), 0.7f);
                 if (Remaining < 10f && haptics != null)
                     haptics.SendHapticImpulse(Mathf.Lerp(0.25f, 0.9f, 1f - Mathf.Clamp01(Remaining / 10f)), 0.12f);
             }

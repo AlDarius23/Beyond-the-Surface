@@ -20,7 +20,9 @@ namespace BeyondTheSurface
         [Tooltip("Set by the scenario while text is shown / during fades")]
         public bool movementLocked;
 
-        [Header("Turning (right stick)")]
+        [Header("Turning")]
+        [Tooltip("Off = only the headset turns the view; both sticks move like WASD")]
+        public bool stickTurning = false;
         public bool snapTurn = true;
         public float snapAngle = 45f;
         public float smoothTurnSpeed = 100f;
@@ -121,8 +123,10 @@ namespace BeyondTheSurface
             cc.height = h;
             cc.center = new Vector3(headLocal.x, h * 0.5f + cc.skinWidth, headLocal.z);
 
-            // turning
-            float tx = turn.ReadValue<Vector2>().x + kbTurn.ReadValue<float>();
+            // sticks move like WASD (relative to where you look); the view only turns with your head
+            Vector2 rs = turn.ReadValue<Vector2>();
+            bool rsTurn = stickTurning && Mathf.Abs(rs.x) > Mathf.Abs(rs.y);
+            float tx = (rsTurn ? rs.x : 0f) + kbTurn.ReadValue<float>();
             if (snapTurn)
             {
                 if (Mathf.Abs(tx) > 0.75f && turnArmed) { Rotate(Mathf.Sign(tx) * snapAngle); turnArmed = false; }
@@ -131,10 +135,17 @@ namespace BeyondTheSurface
             else if (Mathf.Abs(tx) > 0.2f) Rotate(tx * smoothTurnSpeed * dt);
 
             // walking
-            Vector2 v = movementLocked ? Vector2.zero : move.ReadValue<Vector2>();
+            Vector2 v = move.ReadValue<Vector2>();
+            if (!stickTurning) { if (rs.magnitude > v.magnitude) v = rs; }          // right stick = full WASD too
+            else if (!rsTurn && Mathf.Abs(rs.y) > v.magnitude) v = new Vector2(0f, rs.y);
+            if (movementLocked) v = Vector2.zero;
+            LogInputOnce(v, rs);
             if (v.magnitude < 0.15f) { v = Vector2.zero; runLatched = false; }
             if (run.WasPressedThisFrame()) runLatched = true;
             if (Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed) runLatched = v != Vector2.zero;
+            // axial dead zone: pushing "forward" with a slightly sideways thumb shouldn't drift sideways
+            if (Mathf.Abs(v.x) < 0.3f * Mathf.Abs(v.y)) v.x = 0f;
+            if (Mathf.Abs(v.y) < 0.3f * Mathf.Abs(v.x)) v.y = 0f;
             v = Vector2.ClampMagnitude(v, 1f);
 
             Vector3 fwd = cam.forward; fwd.y = 0f;
@@ -161,6 +172,18 @@ namespace BeyondTheSurface
                 if (stepAcc >= stride) { stepAcc = 0f; Step(); }
             }
             else stepAcc = Mathf.Min(stepAcc, 0.5f);
+        }
+
+        float nextLog;
+        void LogInputOnce(Vector2 v, Vector2 rs)
+        {
+            // once every 3 s while a stick is pushed: shows in the Console which controllers Unity sees
+            if (Time.time < nextLog || (v.sqrMagnitude < 0.04f && rs.sqrMagnitude < 0.04f)) return;
+            nextLog = Time.time + 3f;
+            string devs = "";
+            foreach (var d in InputSystem.devices)
+                if (d is UnityEngine.InputSystem.XR.XRController) { devs += d.layout + "["; foreach (var u in d.usages) devs += u + " "; devs += "] "; }
+            Debug.Log("[BTS] move=" + v + " rightStick=" + rs + " locked=" + movementLocked + " grounded=" + cc.isGrounded + " pos=" + transform.position + " controllers: " + devs);
         }
 
         void Rotate(float angle)

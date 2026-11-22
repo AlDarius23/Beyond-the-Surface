@@ -670,7 +670,7 @@ namespace BeyondTheSurface
         // ---------------------------------------------------------------- horns
         void Honk(Vehicle c, float pitch = 1f)
         {
-            if (c.honkCooldown > 0f || hornClip == null) return;
+            if (c.honkCooldown > 0f || hornClip == null || !c.t.gameObject.activeInHierarchy) return;
             c.honkCooldown = R(3f, 6f);
             if (c.horn == null)
             {
