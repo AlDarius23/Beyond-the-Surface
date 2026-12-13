@@ -30,6 +30,12 @@ namespace BeyondTheSurface
         [Tooltip("Seconds of walking after the countdown starts before the two cars crash")]
         public float crashAfterSeconds = 3.5f;
 
+        [Header("Next chapter")]
+        [Tooltip("Scene loaded after the hospital reflection (Chapter 2). Empty = stay here.")]
+        public string nextScene = "Scenario2";
+        [Tooltip("Seconds the reflection panel stays before Chapter 2 starts (A / R replays instead)")]
+        public float nextChapterAfter = 12f;
+
         [Header("Debug")]
         public bool autoStart = true;
 
@@ -327,9 +333,25 @@ namespace BeyondTheSurface
                 "<b>Ce ai vazut la suprafata:</b> o intarziere banala.\n" +
                 "<b>Ce era dincolo de suprafata:</b> tatal tau.\n\n" +
                 "Te-ai uitat la ceas " + Mathf.RoundToInt(gm.watchLookSeconds) + " s si ai gesticulat nervos de " + gm.angryGestures + " ori.\n\n" +
-                "<size=70%>Apasa A (sau R) pentru a relua scena si a actiona altfel.</size>";
+                "<size=70%>Apasa A (sau R) pentru a relua scena si a actiona altfel.\nSau asteapta: urmeaza Capitolul 2.</size>";
             ShowHud(txt, 0f, 1.15f, 0.62f, 2.0f, -0.3f);
             reflectionShown = true;
+            if (!string.IsNullOrEmpty(nextScene) && Application.CanStreamedLevelBeLoaded(nextScene)) StartCoroutine(NextChapter());
+        }
+
+        // the screen goes black and Chapter 2 opens (its title card is shown by Scenario 2 itself)
+        IEnumerator NextChapter()
+        {
+            yield return new WaitForSeconds(nextChapterAfter);
+            reflectionShown = false;                       // no replay once the transition has started
+            if (walker != null) walker.movementLocked = true;
+            if (sound != null) sound.EnterHospital(2.2f);   // fades every sound out
+            float t = 0f;
+            while (t < 2.2f) { t += Time.deltaTime; SetFade(t / 2.2f); yield return null; }
+            SetFade(1f);
+            ClearHud();
+            yield return new WaitForSeconds(0.6f);
+            SceneManager.LoadScene(nextScene);
         }
     }
 }

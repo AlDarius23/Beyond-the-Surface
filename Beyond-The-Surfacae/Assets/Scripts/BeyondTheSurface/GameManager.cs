@@ -22,6 +22,17 @@ namespace BeyondTheSurface
         public int angryGestures;
         public bool timerFailed;
 
+        [Header("Behaviour metrics (Scenario 2)")]
+        public float s2QuietSeconds;
+        public int s2Impatience;
+        public int s2Empathy;
+        public int s2Gestures;
+        public float s2WatchSeconds;
+        public bool s2CoinPicked;
+        public bool s2Paid;
+        public int s2Explored;
+        public string s2Lines = "";
+
         void Awake()
         {
             Instance = this;

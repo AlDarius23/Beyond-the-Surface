@@ -74,6 +74,12 @@ namespace BeyondTheSurface
             Show(Remaining);
         }
 
+        /// <summary>Shows any short text on the watch face (Scenario 2 uses it as a normal clock).</summary>
+        public void ShowText(string s)
+        {
+            if (label != null && label.text != s) { label.text = s; label.color = baseColor; }
+        }
+
         void Show(float t)
         {
             if (label == null) return;
