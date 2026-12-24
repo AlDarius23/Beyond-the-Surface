@@ -5,8 +5,8 @@ using UnityEngine.InputSystem;
 namespace BeyondTheSurface
 {
     /// <summary>
-    /// First-person walking for VR: left stick walks (relative to where you look), click the left stick (or Shift) to run,
-    /// right stick snap-turns. Replaces teleportation completely. Also plays footsteps.
+    /// First-person walking for VR: LEFT stick walks (relative to where you look), click the left stick (or Shift) to run,
+    /// RIGHT stick turns the view (smooth by default, snap optional). Replaces teleportation completely. Also plays footsteps.
     /// Keyboard fallback for desktop testing: WASD + Shift, Q/E to turn.
     /// </summary>
     [DefaultExecutionOrder(-40)]
@@ -20,12 +20,13 @@ namespace BeyondTheSurface
         [Tooltip("Set by the scenario while text is shown / during fades")]
         public bool movementLocked;
 
-        [Header("Turning")]
-        [Tooltip("Off = only the headset turns the view; both sticks move like WASD")]
-        public bool stickTurning = false;
-        public bool snapTurn = true;
-        public float snapAngle = 45f;
-        public float smoothTurnSpeed = 100f;
+        public enum TurnMode { Smooth, Snap }
+        [Header("Turning (right stick)")]
+        [Tooltip("Smooth = the view turns while you hold the right stick; Snap = jumps by Snap Angle (more comfortable for some players)")]
+        public TurnMode turnMode = TurnMode.Smooth;
+        public float snapAngle = 30f;
+        [Tooltip("Degrees per second at full stick")]
+        public float turnSpeed = 110f;
 
         [Header("Footsteps")]
         public AudioClip[] streetWalk;
@@ -123,21 +124,23 @@ namespace BeyondTheSurface
             cc.height = h;
             cc.center = new Vector3(headLocal.x, h * 0.5f + cc.skinWidth, headLocal.z);
 
-            // sticks move like WASD (relative to where you look); the view only turns with your head
+            // right stick (and Q/E) turns the view; it never moves you
             Vector2 rs = turn.ReadValue<Vector2>();
-            bool rsTurn = stickTurning && Mathf.Abs(rs.x) > Mathf.Abs(rs.y);
-            float tx = (rsTurn ? rs.x : 0f) + kbTurn.ReadValue<float>();
-            if (snapTurn)
+            float tx = rs.x + kbTurn.ReadValue<float>();
+            if (movementLocked) tx = 0f;
+            if (turnMode == TurnMode.Snap)
             {
-                if (Mathf.Abs(tx) > 0.75f && turnArmed) { Rotate(Mathf.Sign(tx) * snapAngle); turnArmed = false; }
+                if (Mathf.Abs(tx) > 0.7f && turnArmed) { Rotate(Mathf.Sign(tx) * snapAngle); turnArmed = false; }
                 else if (Mathf.Abs(tx) < 0.3f) turnArmed = true;
             }
-            else if (Mathf.Abs(tx) > 0.2f) Rotate(tx * smoothTurnSpeed * dt);
+            else if (Mathf.Abs(tx) > 0.15f)
+            {
+                float k = (Mathf.Abs(tx) - 0.15f) / 0.85f;                                    // dead zone, then a gentle curve
+                Rotate(Mathf.Sign(tx) * k * k * turnSpeed * dt);
+            }
 
-            // walking
+            // walking: left stick only (WASD on the keyboard)
             Vector2 v = move.ReadValue<Vector2>();
-            if (!stickTurning) { if (rs.magnitude > v.magnitude) v = rs; }          // right stick = full WASD too
-            else if (!rsTurn && Mathf.Abs(rs.y) > v.magnitude) v = new Vector2(0f, rs.y);
             if (movementLocked) v = Vector2.zero;
             LogInputOnce(v, rs);
             if (v.magnitude < 0.15f) { v = Vector2.zero; runLatched = false; }

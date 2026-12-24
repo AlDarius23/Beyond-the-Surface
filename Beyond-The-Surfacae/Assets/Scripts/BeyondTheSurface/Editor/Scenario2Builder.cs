@@ -217,7 +217,7 @@ namespace BeyondTheSurface.EditorTools
             foreach (var mf in sm.GetComponentsInChildren<MeshFilter>(true).Concat(ap.GetComponentsInChildren<MeshFilter>(true)))
             {
                 string n = mf.name;
-                if (n.StartsWith("Grab_") || n.StartsWith("Int_") || NoCollider.Any(x => n.Contains(x))) continue;
+                if (n.StartsWith("Grab_") || n.StartsWith("Int_") || n.StartsWith("Prod_") || NoCollider.Any(x => n.Contains(x))) continue;
                 var mc = Need<MeshCollider>(mf.gameObject); mc.sharedMesh = mf.sharedMesh; mc.convex = false;
                 GameObjectUtility.SetStaticEditorFlags(mf.gameObject, StaticEditorFlags.BatchingStatic | StaticEditorFlags.ReflectionProbeStatic | StaticEditorFlags.OccludeeStatic);
             }
@@ -248,7 +248,7 @@ namespace BeyondTheSurface.EditorTools
         static XRGrabInteractable MakeGrab(Transform t, float mass, bool kinematic)
         {
             var rb = Need<Rigidbody>(t.gameObject); rb.mass = mass; rb.isKinematic = kinematic; rb.useGravity = !kinematic;
-            rb.interpolation = RigidbodyInterpolation.Interpolate; rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            rb.interpolation = kinematic ? RigidbodyInterpolation.None : RigidbodyInterpolation.Interpolate; rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             if (t.GetComponent<Collider>() == null)
             {
                 var mf = t.GetComponent<MeshFilter>();
@@ -260,18 +260,48 @@ namespace BeyondTheSurface.EditorTools
             return gi;
         }
 
+        // what a product counts as on the shopping list, from its material
+        static string KindOf(Transform t)
+        {
+            var r = t.GetComponent<Renderer>(); if (r == null) return "";
+            foreach (var m in r.sharedMaterials)
+            {
+                if (m == null) continue;
+                string n = m.name;
+                if (n.StartsWith("SM_BreadCrust")) return "pâine";
+                if (n.StartsWith("SM_MilkCarton") || n.StartsWith("SM_MilkBlue")) return "lapte";
+                if (n.StartsWith("SM_AppleRed") || n.StartsWith("SM_AppleGreen")) return "mere";
+            }
+            return "";
+        }
+
         static List<XRGrabInteractable> Grabbables()
         {
+            // the three glowing "hint" products, returned for the controller
             var list = new List<XRGrabInteractable>();
-            foreach (var n in new[] { "Grab_Bread", "Grab_Milk", "Grab_Apple_0", "Grab_Apple_1", "Grab_Apple_2" })
+            // EVERY product in the shop is grabbable: shelves, fridges, cooler, bread, fruit, plus the hint items
+            int count = 0;
+            foreach (var t in sm.GetComponentsInChildren<Transform>(true))
             {
-                var t = Find(sm, n); if (t != null) list.Add(MakeGrab(t, 0.3f, false));
+                if (!(t.name.StartsWith("Prod_") || t.name.StartsWith("Grab_Bread") || t.name.StartsWith("Grab_Milk") || t.name.StartsWith("Grab_Apple"))) continue;
+                var gi = MakeGrab(t, 0.3f, true);              // still on the shelf until you take it
+                Need<S2Grabbable>(t.gameObject).kind = KindOf(t);
+                if (t.name.StartsWith("Grab_")) list.Add(gi);
+                count++;
             }
+            Debug.Log("[BTS S2] grabbable products: " + count);
             var coin = Find(sm, "Grab_Coin");
             if (coin != null)
             {
                 var sc = Need<SphereCollider>(coin.gameObject); sc.radius = 0.06f; // easier to pick up than the 2 cm coin itself
                 MakeGrab(coin, 0.01f, true);
+            }
+            var basket = Find(sm, "Grab_Basket");
+            if (basket != null)
+            {
+                var gb = basket.GetComponent<XRGrabInteractable>(); if (gb != null) Object.DestroyImmediate(gb);
+                foreach (var c in basket.GetComponents<Collider>()) Object.DestroyImmediate(c);
+                Need<S2Basket>(basket.gameObject);
             }
             return list;
         }

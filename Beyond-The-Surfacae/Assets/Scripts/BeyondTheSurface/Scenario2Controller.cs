@@ -62,6 +62,11 @@ namespace BeyondTheSurface
         public float choiceWindow = 9f;
         public int itemsNeeded = 3;
         public bool autoStart = true;
+        [Tooltip("Seconds on the watch in the apartment. When they run out the evening ends.")]
+        public float apartmentSeconds = 100f;
+        [Tooltip("Show the old reflection panel here. Off: go back to the Retrospective room (Scenario 0).")]
+        public bool showLocalReflection = false;
+        public string retrospectiveScene = "Scenario0";
 
         // ---------------------------------------------------------------- runtime
         XROrigin rig; Camera cam; VRWalkLocomotion walker; WristWatch watch; GameManager gm;
@@ -122,7 +127,6 @@ namespace BeyondTheSurface
             if (man != null) man.gameObject.SetActive(false);
             if (coin != null) coin.gameObject.SetActive(false);
             HookProducts(); HookCoin(); HookMemories();
-            AttachBasket();
             if (elena != null) { elena.age = 1f; elena.lookTarget = ioana != null ? HeadOf(ioana) : null; }
             if (ioana != null) ioana.lookTarget = elena != null ? HeadOf(elena) : null;
 
@@ -132,6 +136,8 @@ namespace BeyondTheSurface
 
         void OnDestroy()
         {
+            S2Basket.ItemAdded -= OnBasketItem;
+            S2Grabbable.Released -= OnReleased;
             foreach (var a in new[] { optA, optB, replay, grabKey }) if (a != null) { a.Disable(); a.Dispose(); }
         }
 
@@ -203,8 +209,17 @@ namespace BeyondTheSurface
 
         void StoreAtmosphere()
         {
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.38f, 0.4f, 0.42f);
+            // less flat fill, more light from the tubes: shadows under the shelves, a real sense of the ceiling lights
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.2f, 0.21f, 0.23f);
+            RenderSettings.ambientEquatorColor = new Color(0.24f, 0.25f, 0.26f);
+            RenderSettings.ambientGroundColor = new Color(0.36f, 0.37f, 0.38f);     // light bounced off the white floor lights the ceiling
+            foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                if (l.name.StartsWith("Light_SM_Fluo"))
+                {
+                    l.intensity *= 1.45f; l.range = 10f;
+                    l.shadows = LightShadows.Soft; l.shadowStrength = 0.8f;
+                }
             RenderSettings.fog = true; RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(0.02f, 0.03f, 0.045f);
             RenderSettings.fogStartDistance = 16f; RenderSettings.fogEndDistance = 48f;
@@ -212,6 +227,7 @@ namespace BeyondTheSurface
 
         void ApartmentAtmosphere()
         {
+            RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.06f, 0.062f, 0.08f);
             RenderSettings.fog = false;
         }
@@ -313,18 +329,6 @@ namespace BeyondTheSurface
         }
 
         // ---------------------------------------------------------------- shopping
-        void AttachBasket()
-        {
-            if (basket == null) return;
-            var rb = basket.GetComponent<Rigidbody>(); if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }
-            var gi = basket.GetComponent<XRGrabInteractable>(); if (gi != null) gi.enabled = false;
-            foreach (var c in basket.GetComponentsInChildren<Collider>()) c.enabled = false;
-            Transform host = leftCtrl != null && leftCtrl.gameObject.activeInHierarchy ? leftCtrl : cam.transform;
-            basket.SetParent(host, false);
-            basket.localRotation = Quaternion.identity;
-            basket.localPosition = host == cam.transform ? new Vector3(-0.28f, -0.55f, 0.35f) : new Vector3(0f, -0.3f, 0.02f);
-        }
-
         void IgnorePlayer(Transform t)
         {
             var cc = rig != null ? rig.GetComponent<CharacterController>() : null;
@@ -332,35 +336,33 @@ namespace BeyondTheSurface
             foreach (var c in t.GetComponentsInChildren<Collider>(true)) Physics.IgnoreCollision(cc, c, true);
         }
 
+        S2Grabbable[] allGrabbables = new S2Grabbable[0];
+
         void HookProducts()
         {
-            if (products == null) return;
-            foreach (var p in products) if (p != null) IgnorePlayer(p.transform);
-            foreach (var p in products)
-            {
-                if (p == null) continue;
-                var item = p;
-                item.selectEntered.AddListener(_ => Collect(item.transform));
-                item.selectExited.AddListener(_ => Released(item.transform));
-            }
+            // every product in the shop can be picked up; bread, milk and apples count once they are in the basket
+            allGrabbables = FindObjectsByType<S2Grabbable>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            foreach (var g in allGrabbables) IgnorePlayer(g.transform);
+            S2Basket.ItemAdded += OnBasketItem;
+            S2Grabbable.Released += OnReleased;
         }
 
-        static string Kind(string n) => n.Contains("Bread") ? "pâine" : n.Contains("Milk") ? "lapte" : n.Contains("Apple") ? "mere" : n;
+        void OnBasketItem(S2Grabbable g) { if (g != null) Collect(g); }
 
-        void Collect(Transform t)
+        void Collect(S2Grabbable g)
         {
-            string k = Kind(t.name);
-            if (collected.Add(k))
-            {
-                Haptic(0.2f, 0.06f);
-                sfx.PlayOneShot(S2Audio.Beep(), 0.12f);
-                UpdateList();
-            }
+            string k = g.kind;
+            Haptic(0.15f, 0.05f);
+            if (string.IsNullOrEmpty(k) || collected.Contains(k)) return;
+            collected.Add(k);
+            sfx.PlayOneShot(S2Audio.Beep(), 0.12f);
+            UpdateList();
         }
 
         // the shopping list stays in the corner of the view until the three things are in the basket
         void UpdateList()
         {
+            if (phase >= Phase.Shift) return;          // the list belongs to the shop only
             string Row(string k) => (collected.Contains(k) ? "<color=#7fd08a>[x]</color> <s>" : "[  ] ") + k + (collected.Contains(k) ? "</s>" : "");
             string txt = "<b>LISTA</b>\n" + Row("pâine") + "\n" + Row("lapte") + "\n" + Row("mere");
             if (collected.Count >= itemsNeeded) txt = "<b>LISTA</b>  <color=#7fd08a>gata</color>\nMergi la <b>Casa 1</b>\n<size=80%>cercul verde de pe jos</size>";
@@ -404,28 +406,19 @@ namespace BeyondTheSurface
                     var r = t.GetComponentInChildren<Renderer>(); if (r == null) continue;
                     m = r.material; m.EnableKeyword("_EMISSION"); productMats[t] = m;
                 }
-                bool wanted = !collected.Contains(Kind(t.name)) && t.parent != basket;
+                var sg = p.GetComponent<S2Grabbable>();
+                bool wanted = sg != null && !collected.Contains(sg.kind) && !sg.InBasket;
                 m.SetColor("_EmissionColor", wanted ? new Color(1f, 0.85f, 0.5f) * (0.04f + 0.14f * pulse) : Color.black);
             }
             if (queueMarker != null && queueMarker.gameObject.activeSelf)
                 queueMarker.localScale = new Vector3(1f + 0.08f * pulse, 1f, 1f + 0.08f * pulse);
         }
 
-        void Released(Transform t)
+        void OnReleased(S2Grabbable g)
         {
-            if (basket != null && Vector3.Distance(t.position, basket.position) < 0.45f) { IntoBasket(t); return; }
-            if (t.parent == basket) t.SetParent(null, true);
-            var rb = t.GetComponent<Rigidbody>(); if (rb != null) { rb.isKinematic = false; rb.useGravity = true; }
-            if (phase == Phase.Queue && elenaBread != null && Vector3.Distance(t.position, elenaBread.position) < 0.45f)
-            { beltPushes++; Impatient(1, "belt"); }
-        }
-
-        void IntoBasket(Transform t)
-        {
-            var rb = t.GetComponent<Rigidbody>(); if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }
-            t.SetParent(basket, true);
-            int n = basket.childCount;
-            t.localPosition = new Vector3(((n % 3) - 1) * 0.1f, 0.08f, ((n / 3) % 2) * 0.08f - 0.04f);
+            // putting your things on the belt on top of hers counts as pushing
+            if (g == null || phase != Phase.Queue || elenaBread == null) return;
+            if (Vector3.Distance(g.transform.position, elenaBread.position) < 0.45f) { beltPushes++; Impatient(1, "belt"); }
         }
 
         void DesktopGrab()
@@ -434,7 +427,7 @@ namespace BeyondTheSurface
             if (!grabKey.WasPressedThisFrame()) return;
             Transform best = null; float bestA = 14f;
             var cands = new List<Transform>();
-            if (products != null) foreach (var p in products) if (p != null && p.transform.parent != basket) cands.Add(p.transform);
+            foreach (var g in allGrabbables) if (g != null && !g.InBasket && (g.transform.position - cam.transform.position).sqrMagnitude < 7f) cands.Add(g.transform);
             if (coin != null && coin.gameObject.activeInHierarchy) cands.Add(coin);
             foreach (var c in cands)
             {
@@ -452,7 +445,8 @@ namespace BeyondTheSurface
                 }
             if (best == null) return;
             if (best == coin) { PickCoin(); return; }
-            Collect(best); IntoBasket(best);
+            var bg = best.GetComponent<S2Grabbable>();
+            if (bg != null && S2Basket.Instance != null) S2Basket.Instance.Add(bg);
         }
 
         // ---------------------------------------------------------------- impatience
@@ -568,6 +562,11 @@ namespace BeyondTheSurface
         }
 
         // ---------------------------------------------------------------- dialogue
+        // the clipboard names: the old lady is the player's own neighbour, Radu is their friend
+        string Neighbour => gm != null && !string.IsNullOrEmpty(gm.neighbourName) ? GameManager.FirstName(gm.neighbourName) : "Elena";
+        string Friend => gm != null && !string.IsNullOrEmpty(gm.friendName) ? GameManager.FirstName(gm.friendName) : "Radu";
+        string Names(string t) => Neighbour == "Elena" ? t : t.Replace("Elena", Neighbour);
+
         S2Npc NpcOf(string speaker) => speaker == S2Script.Elena ? elena : speaker == S2Script.Ioana ? ioana : man;
         Color ColorOf(string speaker) => speaker == S2Script.Elena ? ElenaCol : speaker == S2Script.Ioana ? IoanaCol : ManCol;
 
@@ -576,11 +575,13 @@ namespace BeyondTheSurface
             while (speaking) yield return null;
             if (!S2Script.L.TryGetValue(id, out var line)) yield break;
             speaking = true;
-            var clip = Resources.Load<AudioClip>(line.File);
+            // a recorded line that says "Elena" would contradict a custom name: show it as a subtitle only
+            var clip = Neighbour != "Elena" && line.text.Contains("Elena") ? null : Resources.Load<AudioClip>(line.File);
             float dur = clip != null ? clip.length : Mathf.Clamp(line.text.Length * secondsPerChar, 1.6f, 9f);
             var npc = line.voiceOver ? null : NpcOf(line.speaker);
             if (npc != null) npc.talking = true;
-            Subtitle(line.voiceOver ? "" : line.speaker, line.voiceOver ? "<i>" + line.text + "</i>" : line.text, ColorOf(line.speaker), dur + 0.6f);
+            string spk = line.speaker == S2Script.Elena ? Neighbour : line.speaker, txt = Names(line.text);
+            Subtitle(line.voiceOver ? "" : spk, line.voiceOver ? "<i>" + txt + "</i>" : txt, ColorOf(line.speaker), dur + 0.6f);
             if (clip != null)
             {
                 if (line.voiceOver) voice2D.PlayOneShot(clip, 1f);
@@ -645,7 +646,7 @@ namespace BeyondTheSurface
             Lock(false);
             yield return new WaitForSeconds(2.5f);
             Haptic(0.5f, 0.15f); yield return new WaitForSeconds(0.25f); Haptic(0.5f, 0.15f);
-            Toast("<b>Radu:</b> Unde ești? Filmul începe la 8.", 5f);
+            Toast("<b>" + Friend + ":</b> Unde ești? Filmul începe la 8.", 5f);
 
             phase = Phase.Shopping;
             float shopT = 0f; bool hinted = false;
@@ -807,6 +808,7 @@ namespace BeyondTheSurface
         IEnumerator ContextShift()
         {
             phase = Phase.Shift; Lock(true);
+            HideList(); GlowProductsOff(); ClearToast();      // nothing from the shop follows you into her flat
             SaveMetrics();
             StartCoroutine(FadeAudio(rain, 0.12f, 3f));
             // scanner beeps that slow down and turn into a wall clock
@@ -913,6 +915,10 @@ namespace BeyondTheSurface
             yield return new WaitForSeconds(1.0f);
             yield return Say("V01", 2.5f);
             float t = 0f, tickT = 0f;
+            bool expired = false;
+            System.Action onExpire = () => expired = true;
+            if (watch != null) { watch.Expired += onExpire; watch.StartCountdown(apartmentSeconds); }
+            int total = memories != null ? memories.Length : 6;
             while (true)
             {
                 t += Time.deltaTime;
@@ -920,9 +926,11 @@ namespace BeyondTheSurface
                 if (tick != null && tickT >= 1f) { tickT = 0f; tick.volume = 0.55f; tick.PlayOneShot(ProceduralAudio.Tick(), 0.9f); }
                 GazeAtMemories();
                 if (!speaking && pending.Count > 0) StartCoroutine(Say(pending.Dequeue(), 0.8f));
-                if (!speaking && pending.Count == 0 && (explored >= 4 || t > 150f)) break;
+                // the evening ends when the watch runs out (or everything in the room has been seen)
+                if (!speaking && pending.Count == 0 && (expired || explored >= total || t > apartmentSeconds + 30f)) break;
                 yield return null;
             }
+            if (watch != null) watch.Expired -= onExpire;
             yield return new WaitForSeconds(2f);
             yield return Ending();
         }
@@ -960,11 +968,18 @@ namespace BeyondTheSurface
             yield return Dim(lamp, 0f, 2.5f);
             yield return new WaitForSeconds(1.5f);
             yield return Fade(0f, 1f, 2f);
-            var card = Txt("FinalCard", S2Script.FinalCard, cam.transform, new Vector3(0, 0, 1.5f), Quaternion.identity, new Vector2(1.1f, 0.3f), new Color(0.95f, 0.92f, 0.85f), TextAlignmentOptions.Center, false, 4f);
+            var card = Txt("FinalCard", Names(S2Script.FinalCard), cam.transform, new Vector3(0, 0, 1.5f), Quaternion.identity, new Vector2(1.1f, 0.3f), new Color(0.95f, 0.92f, 0.85f), TextAlignmentOptions.Center, false, 4f);
             card.fontStyle = FontStyles.Italic;
             OnTop(null, card, Color.clear);
             yield return new WaitForSeconds(7f);
             Destroy(card.gameObject);
+            if (!showLocalReflection && !string.IsNullOrEmpty(retrospectiveScene) && Application.CanStreamedLevelBeLoaded(retrospectiveScene))
+            {
+                StoreRun();
+                yield return new WaitForSeconds(0.8f);
+                SceneManager.LoadScene(retrospectiveScene);
+                yield break;
+            }
             yield return Reflection();
         }
 
@@ -993,6 +1008,18 @@ namespace BeyondTheSurface
             gm.s2QuietSeconds = quietSeconds; gm.s2Impatience = impatience; gm.s2Empathy = empathy;
             gm.s2CoinPicked = coinPicked; gm.s2Paid = paid; gm.s2WatchSeconds = watchSeconds;
             gm.s2Gestures = tapCount + gestureCount + proximityHits + beltPushes; gm.s2Lines = string.Join(" | ", playerLines);
+        }
+
+        // what the Retrospective room will tell the player about this chapter
+        void StoreRun()
+        {
+            SaveMetrics(); gm.s2Explored = explored;
+            BtsRun.s2Played = true;
+            BtsRun.s2QuietSeconds = quietSeconds; BtsRun.s2Impatience = impatience; BtsRun.s2Empathy = empathy;
+            BtsRun.s2Gestures = gm.s2Gestures; BtsRun.s2Explored = explored; BtsRun.s2WatchSeconds = watchSeconds;
+            BtsRun.s2CoinPicked = coinPicked; BtsRun.s2Paid = paid; BtsRun.s2Lines = gm.s2Lines;
+            BtsRun.s2HarshLine = harshLine ?? "";
+            BtsRun.debriefPending = true;
         }
 
         IEnumerator Reflection()

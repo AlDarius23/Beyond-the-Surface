@@ -35,6 +35,8 @@ namespace BeyondTheSurface
         public string nextScene = "Scenario2";
         [Tooltip("Seconds the reflection panel stays before Chapter 2 starts (A / R replays instead)")]
         public float nextChapterAfter = 12f;
+        [Tooltip("Show the old reflection panel at the hospital. Off: the Retrospective room (Scenario 0) does the reflection at the end of the loop.")]
+        public bool showReflection = false;
 
         [Header("Debug")]
         public bool autoStart = true;
@@ -287,7 +289,19 @@ namespace BeyondTheSurface
             yield return new WaitForSeconds(3.0f);
             BuildMotherText();
             yield return new WaitForSeconds(7.0f);
-            ShowReflection();
+            StoreRun();
+            if (showReflection) ShowReflection();
+            else if (!string.IsNullOrEmpty(nextScene) && Application.CanStreamedLevelBeLoaded(nextScene)) { nextChapterAfter = 0.5f; StartCoroutine(NextChapter()); }
+        }
+
+        // what the Retrospective room will tell the player about this chapter
+        void StoreRun()
+        {
+            var gm = GameManager.Instance;
+            BtsRun.s1Played = true;
+            BtsRun.s1WatchSeconds = gm.watchLookSeconds;
+            BtsRun.s1AngryGestures = gm.angryGestures;
+            BtsRun.s1TimerFailed = gm.timerFailed;
         }
 
         void BuildChartText()
